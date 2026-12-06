@@ -1,11 +1,5 @@
 """Dhcp agent running a dnsmasq per network in a VNET jail."""
 
-# monkey-patch before anything imports threading or sockets, or the
-# oslo hub never runs and no RPC is dispatched
-import eventlet
-
-eventlet.monkey_patch()
-
 import sys
 import threading
 import time

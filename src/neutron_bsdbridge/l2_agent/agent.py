@@ -1,11 +1,5 @@
 """bsdbridge L2 agent."""
 
-# monkey-patch before anything imports threading or sockets, or the
-# oslo hub never runs and no RPC is dispatched
-import eventlet
-
-eventlet.monkey_patch()
-
 import contextlib
 import copy
 import json
