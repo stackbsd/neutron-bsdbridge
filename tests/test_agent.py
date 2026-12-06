@@ -2,6 +2,7 @@
 
 import json
 import os
+import queue
 import sys
 import tempfile
 import threading
@@ -101,6 +102,7 @@ def make_agent(tmpdir, devices, writer_obj=None, reader=None):
     a._details = {}
     a._stale = set()
     a._unreported = set()
+    a._events = queue.SimpleQueue()
     return a
 
 
@@ -199,6 +201,7 @@ class SyncTestCase(unittest.TestCase):
         a._candidates = {PORT_ID}
         a._sync()
         a.port_delete(None, port_id=PORT_ID)
+        a._apply_events()
         self.assertEqual({}, a._details)
 
     def test_departed_port_reports_down_and_stops_tracking(self):
@@ -917,9 +920,7 @@ class BindingRaceTestCase(unittest.TestCase):
         self.assertEqual([PORT_ID], a.plugin_rpc.ups)
         self.assertEqual({}, a._misses)
 
-    def test_candidate_added_mid_sync_survives_the_rebuild(self):
-        # a candidate that lands while the sync's RPC calls yield was never
-        # queried; the rebuild at the end of the pass must keep it
+    def test_port_announced_mid_sync_is_tracked_by_the_next_pass(self):
         a = make_agent(self.tmp.name, devices=set())
         late = "9e21ca2b-0259-4373-ca72-5045456a9848"
         real_rpc = a.plugin_rpc.get_devices_details_list_and_failed_devices
@@ -933,8 +934,30 @@ class BindingRaceTestCase(unittest.TestCase):
         )
         a._candidates = {PORT_ID}
         a._sync()
-        self.assertIn(late, a._candidates)
+        self.assertNotIn(late, a._candidates)
         self.assertTrue(a._dirty, "the late candidate syncs at the next tick")
+        a.plugin_rpc.get_devices_details_list_and_failed_devices = real_rpc
+        a._sync()
+        self.assertIn(late, a._candidates)
+
+    def test_rpc_handlers_leave_the_tracked_state_to_the_sync_thread(self):
+        a = make_agent(self.tmp.name, devices={PORT_ID})
+        a._candidates = {PORT_ID}
+        a._sync()
+        before = (set(a._candidates), set(a._stale), dict(a._details))
+        other = "9a8b7c6d-0000-4000-8000-000000000002"
+        a._dirty = False
+        a.port_update(None, port={"id": other})
+        a.binding_activate(None, port_id=other)
+        a.binding_deactivate(None, port_id=PORT_ID)
+        a.network_update(None, network={"id": "n1"})
+        a.port_delete(None, port_id=PORT_ID)
+        self.assertEqual(before, (a._candidates, a._stale, a._details))
+        self.assertTrue(a._dirty)
+        a._apply_events()
+        self.assertEqual({other}, a._candidates)
+        self.assertEqual({other, PORT_ID}, a._stale)
+        self.assertEqual({}, a._details)
 
     def test_never_resolving_candidate_is_dropped_at_the_limit(self):
         a = make_agent(self.tmp.name, devices=set())
@@ -956,6 +979,7 @@ class PortDeleteTestCase(unittest.TestCase):
         a._candidates = {PORT_ID}
         a._misses = {PORT_ID: 3}
         a.port_delete(None, port_id=PORT_ID)
+        a._apply_events()
         self.assertNotIn(PORT_ID, a._candidates)
         self.assertEqual({}, a._misses)
         self.assertTrue(a._dirty)

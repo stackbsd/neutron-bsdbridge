@@ -1,15 +1,10 @@
 """bsdbridge L2 agent."""
 
-# monkey-patch before anything imports threading or sockets, or the
-# oslo hub never runs and no RPC is dispatched
-import eventlet
-
-eventlet.monkey_patch()
-
 import contextlib
 import copy
 import json
 import os
+import queue
 import socket
 import sys
 import threading
@@ -46,6 +41,11 @@ FAST_RETRY_MISSES = 10
 BINDING_MISS_LIMIT = 60
 # seconds the server is given to answer a tunnel refresh
 FDB_SETTLE = 60
+# port events queued by the rpc and report threads for the sync thread
+TRACK = "track"
+DROP = "drop"
+REFETCH = "refetch"
+REFETCH_ALL = "refetch-all"
 
 
 def vxlan_conf(conf, run=default_run):
@@ -153,6 +153,7 @@ class BsdBridgeAgent:
         self._details = {}
         self._stale = set()
         self._unreported = set()
+        self._events = queue.SimpleQueue()
         self.agent_state = {
             "binary": constants.AGENT_BINARY,
             "host": self.host,
@@ -224,22 +225,18 @@ class BsdBridgeAgent:
         port = kwargs.get("port") or {}
         LOG.info("rpc port_update %s", port.get("id"))
         if port.get("id"):
-            self._candidates.add(port["id"])
-            self._stale.add(port["id"])
+            self._events.put((TRACK, port["id"]))
         self._dirty = True
 
     def port_delete(self, context, **kwargs):
         """Drop the port and mark state dirty."""
-        port_id = kwargs.get("port_id")
-        if port_id:
-            self._candidates.discard(port_id)
-            self._misses.pop(port_id, None)
-            self._details.pop(port_id, None)
+        if kwargs.get("port_id"):
+            self._events.put((DROP, kwargs["port_id"]))
         self._dirty = True
 
     def network_update(self, context, **kwargs):
         """Refetch every port and mark state dirty."""
-        self._stale.update(self._details)
+        self._events.put((REFETCH_ALL, None))
         self._dirty = True
 
     def security_groups_rule_updated(self, context, **kwargs):
@@ -253,16 +250,33 @@ class BsdBridgeAgent:
     def binding_deactivate(self, context, **kwargs):
         """Refetch the port and mark state dirty."""
         if kwargs.get("port_id"):
-            self._stale.add(kwargs["port_id"])
+            self._events.put((REFETCH, kwargs["port_id"]))
         self._dirty = True
 
     def binding_activate(self, context, **kwargs):
         """Track the port and mark state dirty."""
-        port_id = kwargs.get("port_id")
-        if port_id:
-            self._candidates.add(port_id)
-            self._stale.add(port_id)
+        if kwargs.get("port_id"):
+            self._events.put((TRACK, kwargs["port_id"]))
         self._dirty = True
+
+    def _apply_events(self):
+        """Apply the queued port events to the tracked state."""
+        while True:
+            try:
+                kind, port_id = self._events.get_nowait()
+            except queue.Empty:
+                return
+            if kind == TRACK:
+                self._candidates.add(port_id)
+                self._stale.add(port_id)
+            elif kind == DROP:
+                self._candidates.discard(port_id)
+                self._misses.pop(port_id, None)
+                self._details.pop(port_id, None)
+            elif kind == REFETCH:
+                self._stale.add(port_id)
+            else:
+                self._stale.update(self._details)
 
     @contextlib.contextmanager
     def _fdb_edit(self):
@@ -435,6 +449,7 @@ class BsdBridgeAgent:
 
     def _sync(self):
         """Fetch, build, reconcile, and report one pass."""
+        self._apply_events()
         self._candidates |= self._devices_from_service_ifs()
         devices = sorted(self._candidates)
         pending = set()
@@ -455,7 +470,6 @@ class BsdBridgeAgent:
                 pending.add(device)
 
         # the server sets a port to BUILD whenever its details are fetched
-        # a port updated during the fetch stays stale for the next pass
         stale = self._stale
         self._stale = set()
         wanted = [d for d in devices if d in stale or d not in self._details]
@@ -565,12 +579,7 @@ class BsdBridgeAgent:
             self._refresh_tunnels = False
         self._devices_up = now_up
 
-        # keep candidates that arrived while the RPC calls above yielded,
-        # or a port announced mid-sync is silently orphaned
-        unseen = self._candidates - set(devices)
-        self._candidates = (
-            set(our_devices) | (self._candidates & now_up) | pending | unseen
-        )
+        self._candidates = set(our_devices) | (self._candidates & now_up) | pending
         # forget ports that are gone and ports now reported
         for device in set(self._details) - self._candidates:
             del self._details[device]
@@ -637,7 +646,7 @@ class BsdBridgeAgent:
             # the server may have missed our reports and so may we its casts
             if status == agent_consts.AGENT_REVIVED:
                 LOG.info("agent revived, refetching every port")
-                self._stale.update(self._details)
+                self._events.put((REFETCH_ALL, None))
                 self._dirty = True
         except Exception:
             LOG.exception("state report failed")
