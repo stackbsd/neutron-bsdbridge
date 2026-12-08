@@ -113,3 +113,17 @@ def argv(net, base, dnsmasq_path=constants.DNSMASQ):
             f"static,{size},{LEASE_TIME}"
         )
     return tuple(parts)
+
+
+def live_leases(text, net):
+    """Return the leasefile text without leases another reservation displaced."""
+    reserved = {entry.ip: entry.mac for entry in net.hosts}
+    lines = []
+    for line in text.splitlines(keepends=True):
+        fields = line.split()
+        # only an IPv4 lease carries the mac in its second field
+        if len(fields) > 2 and fields[1].count(":") == 5:
+            if reserved.get(fields[2], fields[1]) != fields[1]:
+                continue
+        lines.append(line)
+    return "".join(lines)

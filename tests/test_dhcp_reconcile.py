@@ -115,6 +115,7 @@ class ReconcileTestCase(unittest.TestCase):
             "fa:16:3e:00:00:01", self.kernel.jail_ifaces[(NET.jail, "dhcp0")]["mac"]
         )
         self.assertTrue(self.kernel.dnsmasq_running)
+        self.assertNotIn("PruneLeases", labels)
 
     def test_epair_carries_the_network_mtu_on_both_ends(self):
         """Both epair ends are set to the network mtu before the L2 agent adds it."""
@@ -205,6 +206,30 @@ class ReconcileTestCase(unittest.TestCase):
         self.kernel.dnsmasq_running = False
         result = self._reconcile([NET])
         self.assertEqual(["StartDnsmasq"], [r.op for r in result.receipts])
+
+    def test_displaced_lease_is_pruned_with_dnsmasq_stopped(self):
+        """A lease another mac holds on a reserved address forces a restart."""
+        self._reconcile([NET])
+        path = os.path.join(self.tmp.name, "dhcp", NET.network_id, "leases")
+        with open(path, "w") as f:
+            f.write("1796821479 fa:16:3e:95:35:cb 10.99.0.5 host-10-99-0-5 *\n")
+        result = self._reconcile([NET])
+        self.assertEqual(
+            ["StopDnsmasq", "PruneLeases", "StartDnsmasq"],
+            [r.op for r in result.receipts],
+        )
+        with open(path) as f:
+            self.assertEqual("", f.read())
+        self.assertTrue(self.kernel.dnsmasq_running)
+
+    def test_current_leases_leave_dnsmasq_alone(self):
+        """A leasefile that matches the reservations changes nothing."""
+        self._reconcile([NET])
+        path = os.path.join(self.tmp.name, "dhcp", NET.network_id, "leases")
+        with open(path, "w") as f:
+            f.write("1796826047 fa:16:3e:aa:bb:01 10.99.0.5 host-10-99-0-5 *\n")
+        again = self._reconcile([NET])
+        self.assertEqual([], [r.op for r in again.receipts])
 
     def test_foreign_jails_and_ifaces_are_untouched(self):
         """Only qdhcp-named jails and group-carrying epairs are collected."""
