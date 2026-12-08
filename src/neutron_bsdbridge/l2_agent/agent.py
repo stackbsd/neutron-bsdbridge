@@ -533,6 +533,8 @@ class BsdBridgeAgent:
                 LOG.info("  %s", receipt)
         for note in result.plan.notes:
             LOG.info("  note: %s", note)
+        for warning in result.plan.warnings:
+            LOG.warning("%s", warning)
         if result.failed:
             raise ReconcileError(
                 "%d op(s) failed, first: %s" % (len(result.failed), result.failed[0])
