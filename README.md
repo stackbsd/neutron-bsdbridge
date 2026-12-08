@@ -25,8 +25,6 @@ Neutron ML2 mechanism driver, L2 agent, DHCP agent and L3 agent for FreeBSD base
 
 - Distributed routers are unlikely to ever be supported
 - Tenant vxlan networks do not forward application broadcast or multicast traffic - only ARP, DHCPv4, DHCPv6 and IPv6 neighbour discovery is relayed
-- A port with port security sends IPv6 only from its fixed addresses, its allowed address pairs and the link-local address derived from its MAC
-- A router takes its IPv6 default route from the gateway of the external subnet, not from router advertisements
 
 ## Host requirements
 
@@ -63,6 +61,7 @@ service_plugins = router
 ```ini
 [ml2]
 mechanism_drivers = bsdbridge
+extension_drivers = port_security
 ```
 
 `bsdbridge_agent.ini`
@@ -129,5 +128,8 @@ Note that the MTU in a vxlan neutron network is 1450. If you need a 1500 MTU ins
 ## IPv6
 
 In OpenStack tenant IPv6 subnets are routed without translation and there is no support for SNAT or floating IPs for IPv6.
+Therefore, please take into account the following considerations:
 
-The external network has to route tenant prefixes to the router, either with static routes or with BGP using `neutron-dynamic-routing`.
+- The external network has to route tenant prefixes to the router, either with static routes or with BGP using `neutron-dynamic-routing`
+- The gateway defined on the external subnet is used as the IPv6 default route, not router advertisements
+- A port with port security enabled sends IPv6 only from its fixed addresses, its allowed address pairs and the link-local address derived from its MAC
