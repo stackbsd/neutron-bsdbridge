@@ -151,15 +151,16 @@ class SetMaxaddr(Op):
 
 
 class Plan:
-    """Ordered ops plus notes for what could not become ops."""
+    """Ordered ops plus notes and warnings for what could not become ops."""
 
     def __init__(self):
-        """Start with every phase and the notes empty."""
+        """Start with every phase, the notes and the warnings empty."""
         self.creates = []
         self.removes = []
         self.adds = []
         self.destroys = []
         self.notes = []
+        self.warnings = []
 
     @property
     def ops(self):
@@ -291,6 +292,10 @@ def diff(config, kernel, pf_state=None):
             plan.creates.append(CreateBridge(name=bname, maxaddr=bridge.max_addresses))
         elif iface.maxaddr is not None and iface.maxaddr != bridge.max_addresses:
             plan.creates.append(SetMaxaddr(bridge=bname, maxaddr=bridge.max_addresses))
+        if seg is not None and seg.vxlan is None:
+            trunk = kernel.interfaces.get(config.physnet[seg.physnet].trunk)
+            if trunk is not None and not trunk.up:
+                plan.warnings.append(f"{trunk.name}: down ({bname})")
         uplink_ops = uplink_creates(bname, seg, names, kernel) if seg else []
         plan.creates.extend(uplink_ops)
         # never recreate on mtu as the bridge forces members to its own mtu

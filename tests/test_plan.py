@@ -137,6 +137,19 @@ class CreateTestCase(unittest.TestCase):
         p = plan.diff(cfg(bridge=tree), kernel(iface("vtnet0")))
         self.assertEqual([plan.CreateBridge(name="flatnet", maxaddr=2000)], p.creates)
         self.assertEqual([plan.AddMember(bridge="flatnet", member="vtnet0")], p.adds)
+        self.assertEqual([], p.warnings)
+
+    def test_down_trunk_is_a_warning_not_an_op(self):
+        """A flat segment on a trunk that is down is added with a warning."""
+        tree = {"flatnet": {"segment": {"physnet": "phys0"}}}
+        p = plan.diff(cfg(bridge=tree), kernel(iface("vtnet0", up=False)))
+        self.assertEqual([plan.AddMember(bridge="flatnet", member="vtnet0")], p.adds)
+        self.assertEqual(["vtnet0: down (flatnet)"], p.warnings)
+
+    def test_down_trunk_of_a_vlan_segment_is_a_warning(self):
+        """A vlan segment on a trunk that is down carries a warning."""
+        p = plan.diff(cfg(bridge=BLUE), kernel(iface("vtnet0", up=False)))
+        self.assertEqual(["vtnet0: down (blue)"], p.warnings)
 
     def test_maxaddr_drift_is_a_set_not_a_recreate(self):
         """Drifted maxaddr plans a SetMaxaddr, never a recreate."""
