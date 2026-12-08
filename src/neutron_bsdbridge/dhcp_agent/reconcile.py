@@ -52,7 +52,7 @@ def reconcile(desired, base, run=default_run, dnsmasq_path=constants.DNSMASQ):
             acts, net.jail, constants.DHCP_JAIL_IF, jail_if_text, net.mac, net.ips
         )
 
-        # restart dnsmasq on a changed argv and HUP it on changed files
+        # restart on a changed argv or displaced lease and HUP on changed files
         wanted = dnsmasq_mod.argv(net, base, dnsmasq_path)
         cmd_path = os.path.join(directory, "cmd")
         try:
@@ -70,10 +70,21 @@ def reconcile(desired, base, run=default_run, dnsmasq_path=constants.DNSMASQ):
         if pid:
             rc, out, _err = run((PS, "-p", str(pid), "-o", "command="))
             alive = rc == 0 and "dnsmasq" in (out or "")
-        if alive and stored != " ".join(wanted):
+        leases_path = os.path.join(directory, "leases")
+        try:
+            with open(leases_path) as f:
+                leases = f.read()
+        except OSError:
+            leases = ""
+        kept = dnsmasq_mod.live_leases(leases, net)
+        if alive and (stored != " ".join(wanted) or kept != leases):
             acts.do("StopDnsmasq", (KILL, str(pid)))
             alive = False
         if not alive:
+            # dnsmasq refuses a reserved address while another mac leases it
+            if kept != leases:
+                write_if_changed(leases_path, kept)
+                acts.note("PruneLeases", net.network_id)
             write_if_changed(cmd_path, " ".join(wanted))
             acts.do("StartDnsmasq", (JEXEC, net.jail, *wanted))
         elif dirty:

@@ -160,6 +160,34 @@ class ArgvTestCase(unittest.TestCase):
             )
 
 
+class LeasesTestCase(unittest.TestCase):
+    """The leasefile filter."""
+
+    def test_lease_of_the_reserved_mac_is_kept(self):
+        """A lease held by the mac the address is reserved for stays."""
+        text = "1796826047 fa:16:3e:aa:bb:01 10.99.0.5 host-10-99-0-5 *\n"
+        self.assertEqual(text, dnsmasq.live_leases(text, NET))
+
+    def test_lease_of_a_displaced_mac_is_dropped(self):
+        """A lease on a reserved address held by another mac is removed."""
+        kept = "1796826047 fa:16:3e:aa:bb:02 10.99.0.6 host-10-99-0-6 *\n"
+        text = "1796821479 fa:16:3e:95:35:cb 10.99.0.5 host-10-99-0-5 *\n" + kept
+        self.assertEqual(kept, dnsmasq.live_leases(text, NET))
+
+    def test_lease_on_an_unreserved_address_is_kept(self):
+        """A lease whose address no port reserves is left to expire."""
+        text = "1796821479 fa:16:3e:95:35:cb 10.99.0.9 host-10-99-0-9 *\n"
+        self.assertEqual(text, dnsmasq.live_leases(text, NET))
+
+    def test_dhcpv6_lines_are_kept(self):
+        """The duid line and IPv6 leases pass through untouched."""
+        text = (
+            "duid 00:01:00:01:2f:aa:bb:cc:fa:16:3e:00:00:01\n"
+            "1796826047 1042 2001:db8::5 host-2001-db8--5 00:01:00:01\n"
+        )
+        self.assertEqual(text, dnsmasq.live_leases(text, NET6))
+
+
 class NamesTestCase(unittest.TestCase):
     """The derived jail and epair names."""
 
